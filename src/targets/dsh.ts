@@ -3,7 +3,7 @@
  *
  * What it produces: three installable DSH plugin packages, one per Inkstone
  * light/dark pair. Each package carries a browser bundle whose plugin body
- * calls `ctx.theme.overrideTokens()` with the frozen DSH 0.2.1 token ladder, so
+ * calls `ctx.theme.overrideTokens()` with the frozen DSH 0.2.2 token ladder, so
  * the DSH Web GUI — and Desktop, which renders through the same client tree —
  * paints Inkstone under DSH's own Appearance Light / Dark / System switch.
  *
@@ -14,12 +14,12 @@
  * what a light/dark pair supplies.
  *
  * Maintenance: DSH is pre-stable. `src/targets/dsh-tokens.ts` freezes the
- * 0.2.1 ladder, `engines.dsh` caps the supported range, and the build fails
+ * 0.2.2 ladder, `engines.dsh` caps the supported range, and the build fails
  * loudly when the mapping stops covering the frozen list. A DSH token change is
  * therefore one edit to that list plus this mapping, not a silent partial theme.
  */
 
-import { alpha, contrast, darken, lighten, mix } from '../color.ts';
+import { alpha, contrast, darken, lighten, mix, toOklch } from '../color.ts';
 import { flavorName, flavors } from '../palette/index.ts';
 import type { Flavor } from '../palette/types.ts';
 import { DSH_TOKENS } from './dsh-tokens.ts';
@@ -58,13 +58,16 @@ const RAMP_POSITION: Record<string, number> = {
   '00': 0,
   '50': 0.02,
   '50p': 0.03,
+  '55': 0.035,
   '60': 0.04,
   '75': 0.06,
+  '90': 0.09,
   '100': 0.12,
   '150': 0.18,
   '200': 0.24,
   '250': 0.3,
   '300': 0.36,
+  '310': 0.41,
   '400': 0.5,
   '450': 0.56,
   '500': 0.62,
@@ -81,8 +84,8 @@ const RAMP_POSITION: Record<string, number> = {
 };
 
 /** Longest prefix first: `neutral-bluish-*` must not match as `neutral`. */
-const STATIC_FAMILIES = ['neutral-bluish', 'neutral', 'blue', 'deepseek', 'green', 'red', 'amber'] as const;
-const HUE_FAMILIES = ['blue', 'deepseek', 'green', 'red', 'amber'] as const;
+const STATIC_FAMILIES = ['neutral-bluish', 'neutral', 'blue', 'deepseek', 'green', 'red', 'amber', 'violet'] as const;
+const HUE_FAMILIES = ['blue', 'deepseek', 'green', 'red', 'amber', 'violet'] as const;
 
 /**
  * Mix `color` into `base`; t=0 is all base, t=1 is all color. `mix` takes the
@@ -95,6 +98,23 @@ function tint(base: string, color: string, t: number): string {
 /** Pick the candidate with the highest contrast against `bg`. */
 function pickOn(bg: string, candidates: string[]): string {
   return candidates.reduce((best, color) => (contrast(color, bg) > contrast(best, bg) ? color : best));
+}
+
+/** Hue distance in degrees, wrapping at 360. */
+function hueDistance(a: number, b: number): number {
+  const distance = Math.abs(a - b) % 360;
+  return distance > 180 ? 360 - distance : distance;
+}
+
+/**
+ * The palette's violet role behind DSH's "done" mark and violet ramps.
+ *
+ * Five flavours carry it in `syntax.type`. 玄墨 Dimmed moved types to 土黄 and
+ * kept 萝兰紫 on decorators, so when the type colour is no longer near violet
+ * the decorator takes over; that keeps "done" out of the warning amber.
+ */
+function violetColor(f: Flavor): string {
+  return hueDistance(toOklch(f.syntax.type).h, 300) <= 45 ? f.syntax.type : f.syntax.decorator;
 }
 
 /** Position of a DSH step name; unknown names fail instead of guessing. */
@@ -148,6 +168,8 @@ function hueBase(f: Flavor, family: string): string {
       return f.status.error;
     case 'amber':
       return f.status.warning;
+    case 'violet':
+      return violetColor(f);
     default:
       throw new Error(`unknown DSH static hue family "${family}"`);
   }
@@ -204,8 +226,19 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
   const tooltipBg = dark ? s.overlay : tint(t.primary, '#000000', 0.35);
   const menuSurface = `color-mix(in srgb, ${s.overlay} ${dark ? 45 : 58}%, transparent)`;
   const deepDiving = tint(a, t.primary, 0.35);
-  const violetStops = tint(a, y.type, 0.55);
+  /** DSH layers illustration shapes background → backing → surface → detail in both schemes. */
+  const illustrationBacking = dark ? tint(s.alt, s.raised, 0.5) : b.normal;
+  const violetStops = tint(a, violetColor(f), 0.55);
   const cyanStops = tint(a, y.string, 0.5);
+  /** Hover cards sit on the tooltip surface, which is dark in both schemes. */
+  const hovercardBg = tooltipBg;
+  /** A card tile is a translucent wash lighter than the card it sits on. */
+  const cardTile = dark ? alpha(t.primary, 0.06) : alpha(s.base, 0.55);
+  /** macOS vibrancy sidebar: glass control fills, translucent in both schemes. */
+  const glassFill = dark ? alpha(t.primary, 0.15) : alpha(s.base, 0.55);
+  const glassHover = dark ? alpha(t.primary, 0.2) : alpha(s.base, 0.3);
+  /** Toast actions are links on the toast surface: light flavours darken toward ink. */
+  const toastAction = dark ? a : tint(a, t.primary, 0.3);
 
   const aliases: Record<AliasToken, string> = {
     // ---------------------------------------------------------------- surfaces
@@ -226,6 +259,9 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-bg-skeleton': alpha(t.primary, dark ? 0.09 : 0.05),
     '--dsw-alias-settings-card-fill': s.raised,
     '--dsw-alias-settings-card-stroke': b.strong,
+    '--dsw-alias-card-fill': s.raised,
+    '--dsw-alias-card-fill-hover': s.hover,
+    '--dsw-alias-card-tile-fill': cardTile,
 
     // ----------------------------------------------------------------- borders
     '--dsw-alias-border-inverted': dark ? alpha(t.primary, 0.06) : 'transparent',
@@ -235,6 +271,7 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-border-l2-darkmode-thin': b.normal,
     '--dsw-alias-border-l3': tint(b.normal, b.strong, 0.5),
     '--dsw-alias-border-l4': b.strong,
+    '--dsw-alias-border-selected': tint(b.strong, a, 0.5),
 
     // ------------------------------------------------------------------ labels
     '--dsw-alias-label-caption': t.faint,
@@ -246,6 +283,7 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-label-primary-bluish': t.primary,
     '--dsw-alias-label-primary-dimmed': tint(t.primary, s.base, 0.15),
     '--dsw-alias-label-primary-foreground': pickOn(a, [t.inverse, s.base]),
+    '--dsw-alias-label-on-color': pickOn(a, [t.inverse, s.base]),
     '--dsw-alias-label-primary-inverted': t.inverse,
     '--dsw-alias-label-secondary': t.secondary,
     '--dsw-alias-label-shimmer': alpha(t.primary, dark ? 0.45 : 0.3),
@@ -274,7 +312,16 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-button-tool-bar-fill-invisible': alpha(s.overlay, 0.36),
     '--dsw-alias-button-tool-bar-hover': alpha(s.overlay, 0.6),
 
-    // ------------------------------------------------------ interactive/states
+    // ------------------------------------------------------ illustration/states
+    '--dsw-alias-illustration-background': s.alt,
+    '--dsw-alias-illustration-backing': illustrationBacking,
+    '--dsw-alias-illustration-detail': b.strong,
+    '--dsw-alias-illustration-inset': dark ? illustrationBacking : s.raised,
+    '--dsw-alias-illustration-shadow': dark ? illustrationBacking : s.raised,
+    '--dsw-alias-illustration-surface': s.raised,
+    '--dsw-alias-chart-messages': a,
+    '--dsw-alias-chart-system': bluishRamp(f, 0.5),
+    '--dsw-alias-chart-tools': violetColor(f),
     '--dsw-alias-interactive-bg-active': s.active,
     '--dsw-alias-interactive-bg-hover': s.hover,
     '--dsw-alias-interactive-bg-hover-accent': alpha(a, 0.14),
@@ -282,6 +329,7 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-interactive-bg-hover-solid': s.hover,
     '--dsw-alias-state-business-primary': a,
     '--dsw-alias-state-business-tertiary': tint(s.base, a, 0.15),
+    '--dsw-alias-state-done-primary': violetColor(f),
     '--dsw-alias-state-error-primary': st.error,
     '--dsw-alias-state-error-secondary': tint(s.base, st.error, 0.3),
     '--dsw-alias-state-idle-primary': b.strong,
@@ -315,13 +363,29 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-markdown-inline-code': s.alt,
     '--dsw-alias-markdown-placeholder': s.alt,
     '--dsw-alias-markdown-tag': s.alt,
+    '--dsw-alias-json-tree-hover': alpha(t.primary, dark ? 0.05 : 0.04),
+    '--dsw-alias-json-tree-icon': t.muted,
+    '--dsw-alias-json-tree-keyword': y.keyword,
+    '--dsw-alias-json-tree-number': y.number,
+    '--dsw-alias-json-tree-property': y.property,
+    '--dsw-alias-json-tree-punctuation': y.punctuation,
+    '--dsw-alias-json-tree-string': y.string,
 
     // --------------------------------------------------------------- overlays
     '--dsw-alias-menu-group-header-fill': `color-mix(in srgb, ${s.overlay} 94%, transparent)`,
+    '--dsw-alias-hovercard-bg': hovercardBg,
+    '--dsw-alias-hovercard-label-primary': bluishRamp(f, 0),
+    '--dsw-alias-hovercard-label-secondary': bluishRamp(f, 0.3),
+    '--dsw-alias-hovercard-label-tertiary': bluishRamp(f, 0.41),
+    '--dsw-alias-hovercard-state-done': dark ? violetColor(f) : lighten(violetColor(f), 0.3),
+    '--dsw-alias-hovercard-state-error': dark ? st.error : lighten(st.error, 0.3),
+    '--dsw-alias-toast-action': toastAction,
     '--dsw-alias-toast-bg': s.overlay,
     '--dsw-alias-toast-label': t.primary,
     '--dsw-alias-tooltip-bg': tooltipBg,
     '--dsw-alias-tooltip-key-bg': tint(tooltipBg, '#ffffff', 0.18),
+    '--dsw-alias-tooltip-label': bluishRamp(f, 0),
+    '--dsw-alias-trajectory-accent': a,
     '--dsw-menu-surface-fill': menuSurface,
 
     // -------------------------------------------------------- sidebar/input/scroll
@@ -331,14 +395,33 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-scrollbar-hover-l2': b.strong,
     '--dsw-specific-bubble': s.raised,
     '--dsw-specific-bubble-highlight': tint(s.raised, a, 0.12),
+    '--dsw-specific-file-upload-track': alpha(t.primary, dark ? 0.12 : 0.08),
+    '--dsw-specific-guide-hero': s.alt,
     '--dsw-specific-input-major': s.input,
     '--dsw-specific-login-input': s.sunken,
     '--dsw-specific-menu': menuSurface,
     '--dsw-specific-selector': s.alt,
     '--dsw-specific-sidebar-fill': s.alt,
+    /*
+     * macOS defines the vibrancy sidebar tokens under `html[data-platform='darwin'] body`,
+     * but the presenter writes every theme token as a body inline custom property, which
+     * outranks that selector — so the overrides apply on darwin without platform branching
+     * and are inert elsewhere.
+     */
+    '--dsw-specific-sidebar-glass-fill': glassFill,
+    '--dsw-specific-sidebar-glass-hover': glassHover,
+    '--dsw-specific-sidebar-glass-collapsed-fill': dark ? glassFill : 'transparent',
+    '--dsw-specific-sidebar-glass-collapsed-hover': dark ? glassHover : s.hover,
     '--dsw-specific-sidebar-nav-item-active': s.active,
     '--dsw-specific-sidebar-nav-item-active-accent': tint(s.alt, a, 0.18),
-    '--dsw-specific-sidebar-nav-item-hover': s.hover,
+    '--dsw-specific-sidebar-right-flash': a,
+    '--dsw-specific-sidebar-tint': dark
+      ? `color-mix(in srgb, ${s.alt} 50%, transparent)`
+      : `color-mix(in srgb, ${tint(s.alt, a, 0.06)} 40%, transparent)`,
+    '--dsw-specific-sidebar-wash-top': alpha(a, dark ? 0.08 : 0.1),
+    '--dsw-specific-sidebar-wash-top-clear': alpha(a, 0),
+    '--dsw-specific-sidebar-wash-bottom': alpha(violetColor(f), dark ? 0.07 : 0.09),
+    '--dsw-specific-sidebar-wash-bottom-clear': alpha(violetColor(f), 0),
     '--dsw-specific-tip': s.alt,
 
     // ------------------------------------------------- onboarding / gradients
@@ -519,12 +602,33 @@ export function apply() {}
 `;
 }
 
+/**
+ * Menu-scoped hover layer.
+ *
+ * DSH's shared menu item hover reads `--dsw-alias-interactive-bg-hover`.
+ * Inkstone maps that token to an opaque surface step, which is almost the same
+ * colour as the translucent `--dsw-menu-surface-fill` menu background; on the
+ * frosted menu the hover step is hard to see. Rebinding the token on the menu
+ * material only gives menu rows a visible translucent overlay without touching
+ * every other hover surface. The rule is gated so another plugin's theme keeps
+ * its own menu hover.
+ */
+export function dshMenuHoverAttribute(packageName: string): string {
+  return `data-inkstone-menu-hover-${packageName.replace(/[^a-z0-9-]/gi, '-')}`
+}
+
+function dshMenuHoverCss(attribute: string): string {
+  return `html[${attribute}] [data-menu-material]{--dsw-alias-interactive-bg-hover:color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)}`
+}
+
 /** Browser face: register the token override layer with the DSH client runtime. */
 function clientBundle(pair: DshPair, tokens: DshTokenModes): string {
   const { light, dark } = resolvePair(pair);
   const name = dshPackageName(pair.id);
   const display = dshDisplayName(light, dark);
   const tokenJson = JSON.stringify(tokens, null, 2).replace(/\n/g, '\n    ');
+  const hoverAttribute = dshMenuHoverAttribute(name);
+  const hoverCss = dshMenuHoverCss(hoverAttribute);
   return `/**
  * ${display} for DeepSeek Harness.
  * Generated by \`pnpm build\` — do not edit by hand.
@@ -532,10 +636,20 @@ function clientBundle(pair: DshPair, tokens: DshTokenModes): string {
 window.__ModuleLoader__.load({
   id: ${JSON.stringify(name)},
   factory: () => {
-    /** Every --dsw-* / --shiki-* colour token of DSH 0.2.1, per colour scheme. */
+    /** Every --dsw-* / --shiki-* colour token of DSH 0.2.2, per colour scheme. */
     const TOKENS = ${tokenJson}
     const inject = ['theme']
     const apply = (ctx) => {
+      ctx.effect(() => {
+        const style = document.createElement('style')
+        style.textContent = ${JSON.stringify(hoverCss)}
+        document.head.appendChild(style)
+        document.documentElement.setAttribute(${JSON.stringify(hoverAttribute)}, '')
+        return () => {
+          style.remove()
+          document.documentElement.removeAttribute(${JSON.stringify(hoverAttribute)})
+        }
+      }, ${JSON.stringify(`${name}: menu hover contrast`)})
       ctx.effect(
         () => ctx.theme.overrideTokens(${JSON.stringify(name)}, TOKENS),
         ${JSON.stringify(`${name}: token layer`)},
@@ -690,9 +804,10 @@ function menuBundlePatch(): string {
  * Four real DSH themes (one per flavour) plus a Settings → General row. The row
  * is the analogue of Catppuccin's flavour picker: the official Appearance row
  * persists only light/dark/system, so the plugin keeps its own choice in
- * localStorage and re-applies it on boot. "跟随 DSH" disposes the named theme
- * and restores the built-in preference with the pair override layer
- * (light → 宣纸, dark → 玄墨), so Appearance keeps working in that mode.
+ * localStorage and re-applies it whenever the host re-adopts its built-in
+ * preference (boot, settings reload, reconnect). "跟随 DSH" applies the pair
+ * override layer (light → 宣纸, dark → 玄墨); "原生 DSH" clears the layer and
+ * leaves the host's built-in palette untouched.
  */
 function menuClientBundle(): string {
   const name = dshMenuPackageName();
@@ -705,6 +820,8 @@ function menuClientBundle(): string {
     tokens: buildFlavorTokens(flavor.id),
   }));
   const auto = buildDshTokens(DSH_PAIRS[0]!);
+  const hoverAttribute = dshMenuHoverAttribute(name);
+  const hoverCss = dshMenuHoverCss(hoverAttribute);
   const themeJson = JSON.stringify(themes, null, 2).replace(/\n/g, '\n    ');
   const autoJson = JSON.stringify(auto, null, 2).replace(/\n/g, '\n    ');
   return `/**
@@ -712,14 +829,17 @@ function menuClientBundle(): string {
  * Generated by \`pnpm build\` — do not edit by hand.
  *
  * Registers one DSH theme per flavour and contributes a Settings → General row
- * to switch them. The choice lives in localStorage; "跟随 DSH" restores the
- * built-in Appearance preference and applies the 宣纸/玄墨 pair layer.
+ * to switch them. The choice lives in localStorage and is re-applied after the
+ * host adopts its own built-in preference; "跟随 DSH" restores that built-in
+ * preference and applies the 宣纸/玄墨 pair layer. "原生 DSH" restores it
+ * without any Inkstone layer.
  */
 window.__ModuleLoader__.load({
   id: ${JSON.stringify(name)},
   factory: (require) => {
     const React = require('react')
     const AUTO = 'auto'
+    const NATIVE = 'native'
     const PACKAGE = ${JSON.stringify(name)}
     const STORAGE_KEY = 'dsh.inkstone.choice'
 
@@ -735,7 +855,7 @@ window.__ModuleLoader__.load({
     function readChoice() {
       try {
         const raw = window.localStorage.getItem(STORAGE_KEY)
-        return raw === AUTO || byId.has(raw) ? raw : AUTO
+        return raw === AUTO || raw === NATIVE || byId.has(raw) ? raw : AUTO
       } catch {
         return AUTO
       }
@@ -752,7 +872,10 @@ window.__ModuleLoader__.load({
     function InkstoneRow(props) {
       const [choice, setChoice] = React.useState(props.current())
       React.useEffect(() => props.subscribe(() => setChoice(props.current())), [])
-      const options = [{ id: AUTO, label: '跟随 DSH', hint: 'Light 宣纸 · Dark 玄墨' }].concat(
+      const options = [
+        { id: AUTO, label: '跟随 DSH', hint: 'Appearance · 宣纸 / 玄墨' },
+        { id: NATIVE, label: '原生 DSH', hint: 'DSH 原生主题' },
+      ].concat(
         THEMES.map((theme) => ({ id: theme.id, label: theme.zh + ' ' + theme.en, swatch: theme.swatch })),
       )
       return React.createElement(
@@ -810,12 +933,16 @@ window.__ModuleLoader__.load({
         React.createElement(
           'div',
           { style: { color: 'var(--dsw-alias-label-tertiary)', fontSize: '12px', lineHeight: '18px' } },
-          '选择后立即生效并记住；「跟随 DSH」沿用 Appearance 的 Light / Dark / System（宣纸 / 玄墨）。',
+          '选择后立即生效并记住；「跟随 DSH」沿用 Appearance 的 Light / Dark / System（宣纸 / 玄墨）；「原生 DSH」不叠加 Inkstone，便于对比。',
         ),
       )
     }
 
     function apply(ctx) {
+      const menuStyle = document.createElement('style')
+      menuStyle.textContent = ${JSON.stringify(hoverCss)}
+      document.head.appendChild(menuStyle)
+
       const themeDisposers = THEMES.map((theme) => ctx.theme.register({
         id: theme.id,
         colorScheme: theme.scheme,
@@ -823,73 +950,174 @@ window.__ModuleLoader__.load({
       }))
 
       let layer
+      let layerPending = false
       let lastBuiltin = 'system'
-      let switching = false
+      let liveBuiltinPick = null
+      let restoreTimer
+      let disposed = false
+      const menuHoverAttribute = ${JSON.stringify(hoverAttribute)}
       const listeners = new Set()
-      const notify = () => { for (const listener of listeners) listener() }
+
+      // The hover rule is injected once but only matches while an Inkstone
+      // flavour or the AUTO pair layer owns the palette. A foreign third-party
+      // theme must keep its own menu hover, so the attribute is removed then.
+      const setMenuHoverActive = (active) => {
+        const root = document.documentElement
+        if (active) root.setAttribute(menuHoverAttribute, '')
+        else root.removeAttribute(menuHoverAttribute)
+      }
+      const syncMenuHover = () => {
+        const preference = ctx.theme.getTheme().preference
+        setMenuHoverActive(byId.has(preference) || (isBuiltin(preference) && layer !== undefined))
+      }
+      const notify = () => {
+        syncMenuHover()
+        for (const listener of listeners) listener()
+      }
       const dropLayer = () => {
-        if (layer !== undefined) {
-          layer()
-          layer = undefined
-        }
+        if (layer === undefined) return
+        const dispose = layer
+        layer = undefined
+        dispose()
       }
       const ensureLayer = () => {
-        if (layer === undefined) layer = ctx.theme.overrideTokens(PACKAGE, AUTO_TOKENS)
+        if (layer !== undefined || layerPending) return
+        layerPending = true
+        try {
+          layer = ctx.theme.overrideTokens(PACKAGE, AUTO_TOKENS)
+        } finally {
+          layerPending = false
+        }
       }
+
       const current = () => {
         const preference = ctx.theme.getTheme().preference
-        return byId.has(preference) ? preference : AUTO
+        if (byId.has(preference)) return preference
+        return readChoice() === NATIVE ? NATIVE : AUTO
       }
       const subscribe = (listener) => {
         listeners.add(listener)
         return () => { listeners.delete(listener) }
       }
+
+      // ThemeRuntime.adopt() copies the durable light/dark/system value
+      // straight into the runtime, while every explicit pick calls setTheme.
+      // Wrapping that one entry (and restoring it on teardown) is what
+      // distinguishes an Appearance click from the host re-asserting its
+      // built-in preference after boot or a settings reload.
+      const setThemeRaw = ctx.theme.setTheme
+      const setThemeInternal = (id) => { setThemeRaw.call(ctx.theme, id) }
+      const setThemeExternal = (id) => {
+        if (disposed) {
+          setThemeRaw.call(ctx.theme, id)
+          return
+        }
+        const keepNative = isBuiltin(id) && readChoice() === NATIVE
+        liveBuiltinPick = isBuiltin(id) ? id : null
+        if (isBuiltin(id)) {
+          if (!keepNative) writeChoice(AUTO)
+        } else if (byId.has(id)) {
+          writeChoice(id)
+          dropLayer()
+        } else {
+          writeChoice(AUTO)
+        }
+        setThemeRaw.call(ctx.theme, id)
+        // Apply the pair layer after the pick: doing it inside the dispatch
+        // would make the layout presenter miss the second snapshot.
+        if (isBuiltin(id)) {
+          if (keepNative) dropLayer()
+          else ensureLayer()
+        }
+      }
+      ctx.theme.setTheme = setThemeExternal
+
+      const restore = () => {
+        if (disposed) return
+        const preference = ctx.theme.getTheme().preference
+        const saved = readChoice()
+        // An explicit Appearance pick wins for this session even when the
+        // storage write below failed; only values adopted from the host are
+        // stale enough to re-apply a saved flavour.
+        if (liveBuiltinPick !== null && preference === liveBuiltinPick) {
+          if (saved === NATIVE) dropLayer()
+          else ensureLayer()
+          return
+        }
+        if (saved !== AUTO && !isBuiltin(preference) && !byId.has(preference)) {
+          // Another plugin's third-party theme is already active; leave it be.
+          writeChoice(AUTO)
+          dropLayer()
+          return
+        }
+        if (saved === NATIVE) {
+          // Native mode owns no token layer; restore the built-in palette if a
+          // named flavour is still active from an earlier session.
+          dropLayer()
+          if (!isBuiltin(preference)) setThemeInternal(lastBuiltin)
+          return
+        }
+        if (saved !== AUTO && byId.has(saved)) {
+          // The named flavour is newer than the document's built-in value, so
+          // a preference adopted at boot/reload must not win. Re-apply from a
+          // fresh task so the presenter sees the change.
+          dropLayer()
+          if (preference !== saved) setThemeInternal(saved)
+          return
+        }
+        if (isBuiltin(preference)) {
+          ensureLayer()
+        } else if (!byId.has(preference)) {
+          // Another third-party theme now owns the runtime; step aside so the
+          // next boot does not fight it.
+          writeChoice(AUTO)
+          dropLayer()
+        }
+      }
+      const scheduleRestore = () => {
+        if (restoreTimer !== undefined) clearTimeout(restoreTimer)
+        restoreTimer = setTimeout(() => {
+          restoreTimer = undefined
+          restore()
+        }, 0)
+      }
+
       const select = (choice) => {
-        switching = true
-        try {
-          if (choice === AUTO) {
-            writeChoice(AUTO)
-            dropLayer()
-            ensureLayer()
-            ctx.theme.setTheme(lastBuiltin)
-          } else if (byId.has(choice)) {
-            writeChoice(choice)
-            dropLayer()
-            ctx.theme.setTheme(choice)
-          }
-        } catch {
-          /* keep the current theme when the runtime rejects the switch */
-        } finally {
-          switching = false
+        liveBuiltinPick = null
+        if (choice === AUTO) {
+          writeChoice(AUTO)
+          dropLayer()
+          ensureLayer()
+          setThemeInternal(lastBuiltin)
+        } else if (choice === NATIVE) {
+          writeChoice(NATIVE)
+          dropLayer()
+          setThemeInternal(lastBuiltin)
+        } else if (byId.has(choice)) {
+          writeChoice(choice)
+          dropLayer()
+          setThemeInternal(choice)
         }
         notify()
       }
+      if (!byId.has(ctx.theme.getTheme().preference)) ensureLayer()
+      syncMenuHover()
+
       const onThemeChange = () => {
         const preference = ctx.theme.getTheme().preference
-        if (isBuiltin(preference)) {
-          lastBuiltin = preference
-          if (!switching && readChoice() !== AUTO) writeChoice(AUTO)
-          ensureLayer()
-        }
+        if (isBuiltin(preference)) lastBuiltin = preference
         notify()
+        scheduleRestore()
       }
 
       const initialPreference = ctx.theme.getTheme().preference
       if (isBuiltin(initialPreference)) lastBuiltin = initialPreference
-      const initial = readChoice()
-      if (byId.has(initial)) {
-        switching = true
-        try {
-          ctx.theme.setTheme(initial)
-        } catch {
-          /* fall back to the pair layer below */
-        } finally {
-          switching = false
-        }
-      }
-      if (!byId.has(ctx.theme.getTheme().preference)) ensureLayer()
-
       const offThemeChange = ctx.on('theme/change', onThemeChange)
+      // Restore on a fresh task: the host adopts its durable built-in
+      // preference asynchronously after boot, and a setTheme issued inside
+      // that dispatch would otherwise be missed by the layout presenter.
+      scheduleRestore()
+
       const offRow = ctx.slots.inject('settings.general.item', () => ctx.slots.register({
         name: 'settings.general.item',
         id: 'inkstone',
@@ -898,9 +1126,14 @@ window.__ModuleLoader__.load({
       }, InkstoneRow))
 
       ctx.effect(() => () => {
+        disposed = true
+        if (restoreTimer !== undefined) clearTimeout(restoreTimer)
+        menuStyle.remove()
+        document.documentElement.removeAttribute(menuHoverAttribute)
         offThemeChange()
         offRow()
         dropLayer()
+        if (ctx.theme.setTheme === setThemeExternal) ctx.theme.setTheme = setThemeRaw
         for (const dispose of themeDisposers) dispose()
       }, 'inkstone: themes and settings row')
     }
@@ -948,10 +1181,12 @@ Open **Settings → General** and pick one of the Inkstone buttons:
 | --- | --- | --- |
 ${rows}
 | — | 跟随 DSH（宣纸 / 玄墨） | follows Appearance |
+| — | 原生 DSH | DSH native palette, no Inkstone layer |
 
 The choice applies immediately and survives a reload. "跟随 DSH" hands control
 back to the official **Appearance** Light / Dark / System switch: Light uses
-宣纸, Dark uses 玄墨.
+宣纸, Dark uses 玄墨. "原生 DSH" removes the Inkstone layer entirely, for an
+A/B comparison with the stock palette.
 
 **Install only one Inkstone DSH package.** The menu edition registers named
 themes; the pair editions stack token layers. Mixing them (or installing another
