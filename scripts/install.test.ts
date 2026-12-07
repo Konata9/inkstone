@@ -13,6 +13,7 @@ import {
   keroThemesDir,
   opencodeThemesDir,
   versionAtLeast,
+  warpThemesDir,
   zedThemesDir,
 } from './install.ts';
 
@@ -117,6 +118,17 @@ test('Ghostty and Kero keep different Windows paths', () => {
 test('OpenCode uses ~/.config/opencode on Windows too', () => {
   const home = join('C:', 'Users', 'someone');
   assert.equal(opencodeThemesDir(windows(home)), join(home, '.config', 'opencode', 'themes'));
+});
+
+test('Warp reads ~/.warp on macOS, %APPDATA% on Windows and XDG data on Linux', () => {
+  const home = join('C:', 'Users', 'someone');
+  assert.equal(warpThemesDir(environment('darwin', '/Users/someone')), join('/Users/someone', '.warp', 'themes'));
+  assert.equal(warpThemesDir(windows(home)), join(home, 'AppData', 'Roaming', 'warp', 'Warp', 'data', 'themes'));
+  assert.equal(warpThemesDir(environment('linux', '/home/someone')), join('/home/someone', '.local', 'share', 'warp-terminal', 'themes'));
+  assert.equal(
+    warpThemesDir(environment('linux', '/home/someone', { XDG_DATA_HOME: '/data' })),
+    join('/data', 'warp-terminal', 'themes'),
+  );
 });
 
 test('DSH variants map to the package names the build writes', () => {
@@ -241,6 +253,17 @@ test('OpenCode copies only theme JSON files', () => {
   const dir = join(home, '.config', 'opencode', 'themes');
   assert.equal(existsSync(join(dir, 'inkstone-xuanmo.json')), true);
   assert.equal(existsSync(join(dir, 'inkstone-qingci.json')), true);
+  assert.equal(existsSync(join(dir, 'notes.txt')), false);
+});
+
+test('Warp copies only theme YAML files', () => {
+  const root = tempDir();
+  build(root, 'warp', ['inkstone-xuanmo.yaml', 'inkstone-qingci.yaml', 'notes.txt']);
+  const home = tempDir();
+  quiet(() => install('warp', [], options(root, environment('darwin', home)), fail));
+  const dir = join(home, '.warp', 'themes');
+  assert.equal(existsSync(join(dir, 'inkstone-xuanmo.yaml')), true);
+  assert.equal(existsSync(join(dir, 'inkstone-qingci.yaml')), true);
   assert.equal(existsSync(join(dir, 'notes.txt')), false);
 });
 
