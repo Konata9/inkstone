@@ -975,7 +975,7 @@ function checkDsh(issues: string[]): void {
       ['exports["./client"]', manifest.exports?.['./client'] === './lib/client.js'],
       ['dsh.bundle.patch', manifest.dsh?.bundle?.patch === './cordis.patch.yml'],
       ['dsh.client.platform', manifest.dsh?.client?.platform === 'web'],
-      ['engines.dsh', manifest.engines?.dsh === '>=0.2.1-rc.3 <0.3.0'],
+      ['engines.dsh', manifest.engines?.dsh === '>=0.2.1-rc.3 <0.4.0-0'],
     ];
     for (const [field, ok] of fields) {
       if (!ok) issues.push(`${label}: package.json ${field} is missing or wrong`);
@@ -1871,7 +1871,7 @@ function checkDshMenu(issues: string[], version: string, license: string): void 
     ['exports["./client"]', manifest.exports?.['./client'] === './lib/client.js'],
     ['dsh.bundle.patch', manifest.dsh?.bundle?.patch === './cordis.patch.yml'],
     ['dsh.client.platform', manifest.dsh?.client?.platform === 'web'],
-    ['engines.dsh', manifest.engines?.dsh === '>=0.2.1-rc.3 <0.3.0'],
+    ['engines.dsh', manifest.engines?.dsh === '>=0.2.1-rc.3 <0.4.0-0'],
   ];
   for (const [field, ok] of fields) {
     if (!ok) issues.push(`${label}: package.json ${field} is missing or wrong`);
