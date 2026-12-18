@@ -300,7 +300,7 @@ export function renderInstallationDoc(): string {
         '',
         '菜单版与配对版都覆盖同一套 token，**一次只装一个**；它们也与其它 DSH 主题插件（如 Catppuccin）互斥，请只保留一个。',
         '',
-        '插件按 DSH 0.2.2 的颜色 token 阶梯生成，并声明 `engines.dsh: ">=0.2.1-rc.3 <0.3.0"`；DSH 仍在预发布期，版本超出区间时会拒绝安装。终端 16 色由终端程序自身决定，不在主题范围内。',
+        '插件按 DSH 0.3.0 的颜色 token 阶梯生成，并声明 `engines.dsh: ">=0.2.1-rc.3 <0.4.0-0"`；DSH 仍在预发布期，版本超出区间时会拒绝安装。终端 16 色由终端程序自身决定，不在主题范围内。',
       ].join('\n'),
       [
         '## 从源码安装全部',
@@ -331,7 +331,7 @@ export function renderInstallationDoc(): string {
         '| Ghostty 找不到主题 | `ghostty +list-themes`；文件名与 `theme =` 里的名称是否一致 |',
         '| Zed 里看不到主题 | `~/.config/zed/themes/inkstone.json` 是否存在；是否重启或重新打开命令面板 |',
         '| Kero 里看不到墨观 | 主题是否在 Kero 的目录（Windows 是 `%LOCALAPPDATA%\\ghostty\\themes`）；是否重开了 Settings |',
-        '| DSH 安装被拒绝 | DSH 版本是否落在 `>=0.2.1-rc.3 <0.3.0`；是否同时装了多个 DSH 主题插件 |',
+        '| DSH 安装被拒绝 | DSH 版本是否落在 `>=0.2.1-rc.3 <0.4.0-0`；是否同时装了多个 DSH 主题插件 |',
       ].join('\n'),
     ],
   );

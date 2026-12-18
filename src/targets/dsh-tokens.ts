@@ -1,11 +1,11 @@
 /**
- * Every colour token of the DSH 0.2.2 token ladder, frozen here on purpose.
+ * Every colour token of the DSH 0.3.0 token ladder, frozen here on purpose.
  *
  * DSH is pre-stable: a new release may add or rename a token. The build fails
  * when `buildDshTokens()` stops producing exactly this set, which turns an
  * upstream change into one edit here instead of a silent partial theme.
  *
- * Source: DSH 0.2.2-rc.2, packages/client/ui-theme/src/styles/*.css. Only
+ * Source: DSH 0.3.0-rc.1, packages/client/ui-theme/src/styles/*.css. Only
  * colour-valued custom properties are listed: fonts, sizes, radii, shadows,
  * motion and the pointer-modality-only `--dsw-focus-ring-color` are out of
  * scope.
@@ -17,10 +17,16 @@
  * on-color label, trajectory accent, upload track, guide hero, macOS sidebar
  * glass/tint/washes, right-sidebar flash), and
  * `--dsw-specific-sidebar-nav-item-hover` was removed.
+ *
+ * 0.3.0 diff, cumulative from 0.2.2: +`--dsw-alias-appearance-selected-border`
+ * and `-fill` (the grouped General Settings Appearance row) and
+ * +`--dsw-alias-bg-presentation-stage` (the office preview stage).
  */
 
 export const DSH_TOKENS = [
-  // --dsw-alias-* (138)
+  // --dsw-alias-* (141)
+  '--dsw-alias-appearance-selected-border',
+  '--dsw-alias-appearance-selected-fill',
   '--dsw-alias-bg-base',
   '--dsw-alias-bg-document-preview',
   '--dsw-alias-bg-document-selection',
@@ -35,6 +41,7 @@ export const DSH_TOKENS = [
   '--dsw-alias-bg-module-platform',
   '--dsw-alias-bg-multi-select',
   '--dsw-alias-bg-overlay',
+  '--dsw-alias-bg-presentation-stage',
   '--dsw-alias-bg-skeleton',
   '--dsw-alias-border-inverted',
   '--dsw-alias-border-inverted2',

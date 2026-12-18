@@ -3,7 +3,7 @@
  *
  * What it produces: three installable DSH plugin packages, one per Inkstone
  * light/dark pair. Each package carries a browser bundle whose plugin body
- * calls `ctx.theme.overrideTokens()` with the frozen DSH 0.2.2 token ladder, so
+ * calls `ctx.theme.overrideTokens()` with the frozen DSH 0.3.0 token ladder, so
  * the DSH Web GUI — and Desktop, which renders through the same client tree —
  * paints Inkstone under DSH's own Appearance Light / Dark / System switch.
  *
@@ -14,7 +14,7 @@
  * what a light/dark pair supplies.
  *
  * Maintenance: DSH is pre-stable. `src/targets/dsh-tokens.ts` freezes the
- * 0.2.2 ladder, `engines.dsh` caps the supported range, and the build fails
+ * 0.3.0 ladder, `engines.dsh` caps the supported range, and the build fails
  * loudly when the mapping stops covering the frozen list. A DSH token change is
  * therefore one edit to that list plus this mapping, not a silent partial theme.
  */
@@ -256,6 +256,8 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-bg-module-platform': s.alt,
     '--dsw-alias-bg-multi-select': s.alt,
     '--dsw-alias-bg-overlay': s.overlay,
+    /** Office preview paints its document on a stage that stays dark in both schemes. */
+    '--dsw-alias-bg-presentation-stage': neutralRamp(f, 1),
     '--dsw-alias-bg-skeleton': alpha(t.primary, dark ? 0.09 : 0.05),
     '--dsw-alias-settings-card-fill': s.raised,
     '--dsw-alias-settings-card-stroke': b.strong,
@@ -272,6 +274,9 @@ function tokenValues(f: Flavor): Record<DshToken, string> {
     '--dsw-alias-border-l3': tint(b.normal, b.strong, 0.5),
     '--dsw-alias-border-l4': b.strong,
     '--dsw-alias-border-selected': tint(b.strong, a, 0.5),
+    /** The Appearance row's selected swatch reuses the selected surface and ring treatments. */
+    '--dsw-alias-appearance-selected-fill': s.active,
+    '--dsw-alias-appearance-selected-border': tint(b.strong, a, 0.5),
 
     // ------------------------------------------------------------------ labels
     '--dsw-alias-label-caption': t.faint,
@@ -575,7 +580,7 @@ function packageManifest(pair: DshPair, version: string): string {
         './package.json': './package.json',
       },
       files: ['lib', 'cordis.patch.yml', 'README.md', 'LICENSE'],
-      engines: { dsh: '>=0.2.1-rc.3 <0.3.0' },
+      engines: { dsh: '>=0.2.1-rc.3 <0.4.0-0' },
       dsh: {
         bundle: { patch: './cordis.patch.yml' },
         client: { platform: 'web', inject: ['@deepseek-ai/dsh-client-ui-theme'] },
@@ -636,7 +641,7 @@ function clientBundle(pair: DshPair, tokens: DshTokenModes): string {
 window.__ModuleLoader__.load({
   id: ${JSON.stringify(name)},
   factory: () => {
-    /** Every --dsw-* / --shiki-* colour token of DSH 0.2.2, per colour scheme. */
+    /** Every --dsw-* / --shiki-* colour token of DSH 0.3.0, per colour scheme. */
     const TOKENS = ${tokenJson}
     const inject = ['theme']
     const apply = (ctx) => {
@@ -700,7 +705,7 @@ dsh plugin --profile web add /absolute/path/to/dist/dsh/${name}
 \`\`\`
 
 Restart \`dsh web\` afterwards. The plugin declares
-\`engines.dsh: ">=0.2.1-rc.3 <0.3.0"\`; DSH refuses to install or activate it
+\`engines.dsh: ">=0.2.1-rc.3 <0.4.0-0"\`; DSH refuses to install or activate it
 outside that range.
 
 ## Use
@@ -766,7 +771,7 @@ function menuPackageManifest(version: string): string {
         './package.json': './package.json',
       },
       files: ['lib', 'cordis.patch.yml', 'README.md', 'LICENSE'],
-      engines: { dsh: '>=0.2.1-rc.3 <0.3.0' },
+      engines: { dsh: '>=0.2.1-rc.3 <0.4.0-0' },
       dsh: {
         bundle: { patch: './cordis.patch.yml' },
         client: {
@@ -1170,7 +1175,7 @@ dsh plugin --profile web add /absolute/path/to/dist/dsh/${name}
 \`\`\`
 
 Restart \`dsh web\` afterwards. The plugin declares
-\`engines.dsh: ">=0.2.1-rc.3 <0.3.0"\`; DSH refuses to install or activate it
+\`engines.dsh: ">=0.2.1-rc.3 <0.4.0-0"\`; DSH refuses to install or activate it
 outside that range.
 
 ## Use
