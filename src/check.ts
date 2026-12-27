@@ -16,7 +16,7 @@ import { parse as parseToml } from 'smol-toml';
 
 import { contrast, isValidHex } from './color.ts';
 import { flavors } from './palette/index.ts';
-import { buildDshTokens, buildFlavorTokens, dshMenuHoverAttribute, DSH_MENU_FLAVORS, DSH_PAIRS, renderDshMenuPackage, renderDshPackage } from './targets/dsh.ts';
+import { buildDshTokens, buildFlavorTokens, dshMenuHoverAttribute, DSH_ENGINE_RANGE, DSH_MENU_FLAVORS, DSH_PAIRS, renderDshMenuPackage, renderDshPackage } from './targets/dsh.ts';
 import { DSH_TOKENS } from './targets/dsh-tokens.ts';
 import { vscodeAnsiKey, zedAnsiKey } from './targets/ansi.ts';
 import { generateGhostty } from './targets/ghostty.ts';
@@ -975,7 +975,7 @@ function checkDsh(issues: string[]): void {
       ['exports["./client"]', manifest.exports?.['./client'] === './lib/client.js'],
       ['dsh.bundle.patch', manifest.dsh?.bundle?.patch === './cordis.patch.yml'],
       ['dsh.client.platform', manifest.dsh?.client?.platform === 'web'],
-      ['engines.dsh', manifest.engines?.dsh === '>=0.2.1-rc.3 <0.4.0-0'],
+      ['engines.dsh', manifest.engines?.dsh === DSH_ENGINE_RANGE],
     ];
     for (const [field, ok] of fields) {
       if (!ok) issues.push(`${label}: package.json ${field} is missing or wrong`);
@@ -1246,39 +1246,54 @@ function checkDshMenuBundle(source: string, packageName: string, issues: string[
   const layers = new Map<string, Record<string, { light: string; dark: string }>>();
   const listeners = new Set<() => void>();
   let preference = 'system';
+  let layersRevision = 0;
+  // DSH publishes immutable snapshots; Identity must change even when a hook
+  // clears a particular layer or reassigns restored theme tokens.
+  let snapshotRevision = 0;
+  const publishSnapshot = (): void => {
+    snapshotRevision += 1;
+    for (const listener of listeners) listener();
+  };
+  const snapshot = (): { preference: string; revision: number } => ({ preference, revision: snapshotRevision });
   const runtime = {
     register(definition: DshMenuThemeDefinition): () => void {
       themes.push(definition);
-      return () => {};
+      publishSnapshot();
+      return () => {
+        const index = themes.indexOf(definition);
+        if (index >= 0) themes.splice(index, 1);
+        publishSnapshot();
+      };
     },
-    getTheme(): { preference: string } {
-      return { preference };
-    },
+    getTheme: snapshot,
     setTheme(id: string): void {
+      if (preference === id) return;
       preference = id;
-      for (const listener of listeners) listener();
+      publishSnapshot();
     },
     /** Model `ThemeRuntime.adopt()`: the host writes the preference without calling `setTheme`. */
     adopt(id: string): void {
+      if (preference === id) return;
       preference = id;
-      for (const listener of listeners) listener();
+      publishSnapshot();
     },
     overrideTokens(
       from: string,
       tokens: Record<string, { light: string; dark: string }>,
     ): () => void {
+      layersRevision += 1;
+      const revision = layersRevision;
       layers.set(from, tokens);
-      // The real runtime publishes synchronously from overrideTokens; the
-      // bundle must survive that re-entrant notification.
-      for (const listener of listeners) listener();
+      publishSnapshot();
       return () => {
+        if (layersRevision !== revision) return;
         layers.delete(from);
-        for (const listener of listeners) listener();
+        publishSnapshot();
       };
     },
   };
   const cleanups: Array<() => void> = [];
-  const fakeCtx = {
+  const fakeCtx: Record<string, any> = {
     effect(effect: () => unknown): () => void {
       const dispose = effect();
       if (typeof dispose === 'function') cleanups.push(dispose as () => void);
@@ -1303,6 +1318,17 @@ function checkDshMenuBundle(source: string, packageName: string, issues: string[
     },
   };
   try {
+    // Stub calls originate in the outer realm; bind their receiver and let
+    // plugin code read/write the same service object. Keep the original
+    // setter function reference to verify teardown really reinstalls it.
+    const stubSetTheme = runtime.setTheme;
+    runtime.setTheme = stubSetTheme.bind(runtime);
+    runtime.adopt = runtime.adopt.bind(runtime);
+    runtime.overrideTokens = runtime.overrideTokens.bind(runtime);
+    runtime.register = runtime.register.bind(runtime);
+    runtime.getTheme = runtime.getTheme.bind(runtime);
+    const boundTheme = runtime;
+    Object.defineProperty(fakeCtx, 'theme', { get: () => boundTheme, enumerable: true });
     (exported.apply as (ctx: unknown) => void)(fakeCtx);
   } catch (error) {
     issues.push(`${label}: menu apply() throws in the sandbox — ${(error as Error).message}`);
@@ -1317,6 +1343,15 @@ function checkDshMenuBundle(source: string, packageName: string, issues: string[
   }
   if (!attributes.has(hoverAttribute)) {
     issues.push(`${label}: menu did not activate the menu hover rule on boot`);
+  }
+
+  const requiredMenuCss = [
+    `html[${hoverAttribute}] [data-menu-material]`,
+    '--dsw-alias-interactive-bg-hover:color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)',
+    '--dsw-menu-surface-fill:var(--dsw-specific-menu)',
+  ];
+  if (styles.length !== 1 || requiredMenuCss.some((rule) => !styles[0]!.textContent.includes(rule))) {
+    issues.push(`${label}: menu bundle does not restore the opaque surface and gated hover treatment together`);
   }
 
   if (themes.length !== DSH_MENU_FLAVORS.length) {
@@ -1475,7 +1510,8 @@ interface DshMenuBoot {
   pendingTimers: () => number;
   settle: () => void;
   dispose: () => void;
-  originalSetTheme: (id: string) => void;
+  shimmedSetter: unknown;
+  currentSetter: () => unknown;
 }
 
 /**
@@ -1566,24 +1602,35 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
     const listeners = new Set<() => void>();
     const disposers: Array<() => void> = [];
     let preference = builtinPreference;
+    let currentTheme = builtinPreference;
     const notify = (): void => {
       for (const listener of listeners) listener();
     };
     const runtime: Record<string, any> = {
+      publishCount: 0,
       register(definition: DshMenuThemeDefinition): () => void {
         themes.push(definition);
-        return () => {};
+        return () => {
+          themes.splice(themes.indexOf(definition), 1);
+        };
       },
-      getTheme(): { preference: string } {
-        return { preference };
+      getTheme(): { preference: string; active: { id: string } } {
+        return { preference, active: { id: currentTheme } };
       },
       setTheme(id: string): void {
+        if (this !== runtime) issues.push(`${label}: setTheme lost the runtime receiver`);
+        // ThemeRuntime.setTheme is a same-id no-op: it does not publish a
+        // fresh snapshot for the current preference.
+        if (preference === id) return;
+        runtime.publishCount += 1;
         preference = id;
+        currentTheme = id;
         notify();
       },
       /** `adopt()` writes the preference directly, never through `setTheme`. */
       adopt(id: string): void {
         preference = id;
+        currentTheme = id;
         notify();
       },
       overrideTokens(
@@ -1598,6 +1645,7 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
         };
       },
     };
+    let installedSetter: unknown = runtime.setTheme;
     const ctx: Record<string, any> = {
       effect(effect: () => unknown): () => void {
         const dispose = effect();
@@ -1610,7 +1658,12 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
           listeners.delete(listener);
         };
       },
-      theme: runtime,
+      get theme(): Record<string, any> {
+        return runtime;
+      },
+      set theme(value: unknown) {
+        issues.push(`cross-realm assignment context=${value === runtime}`);
+      },
       slots: {
         inject(_name: string, callback: () => unknown): () => void {
           callback();
@@ -1622,7 +1675,15 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
         },
       },
     };
-    const originalSetTheme = runtime.setTheme as (id: string) => void;
+    const originalSetTheme = runtime.setTheme.bind(runtime);
+    runtime.setTheme = originalSetTheme;
+    Object.defineProperty(runtime, 'setTheme', {
+      enumerable: true,
+      get: () => installedSetter,
+      set: (value: unknown) => {
+        installedSetter = value;
+      },
+    });
 
     let exported: Record<string, unknown>;
     try {
@@ -1638,6 +1699,7 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
     }
     try {
       (exported.apply as (ctx: unknown) => void)(ctx);
+      runtime.setThemeHook = installedSetter;
     } catch (error) {
       issues.push(`${label}: reloaded menu apply() throws — ${(error as Error).message}`);
       return undefined;
@@ -1660,7 +1722,8 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
       dispose: () => {
         for (const dispose of disposers.reverse()) dispose();
       },
-      originalSetTheme,
+      shimmedSetter: originalSetTheme,
+      currentSetter: () => installedSetter,
     };
   };
 
@@ -1731,8 +1794,12 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
   const switched = boot(first.themeId, 'system');
   if (switched) {
     switched.settle();
+    switched.runtime.register({ id: 'other-theme', colorScheme: 'dark', tokens: {} });
     switched.ctx.theme.setTheme('other-theme');
     switched.settle();
+    if (switched.layers.has(packageName)) {
+      issues.push(`${label}: switching to another plugin's theme kept Inkstone's layer active`);
+    }
     if (switched.preference() !== 'other-theme') {
       issues.push(`${label}: switching to another plugin's theme did not stick`);
     }
@@ -1742,36 +1809,90 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
     switched.dispose();
   }
 
+  const explicit = boot(first.themeId, 'system');
+  if (explicit) {
+    explicit.settle();
+    explicit.runtime.adopt('dark');
+    explicit.ctx.theme.setTheme('dark');
+    explicit.settle();
+    if (explicit.preference() !== 'dark' || explicit.storage.get('dsh.inkstone.choice') !== 'auto') {
+      issues.push(`${label}: late host adoption restored the old named choice after an Appearance pick`);
+    }
+    explicit.dispose();
+  }
+
   const named = boot(first.themeId, 'system');
   if (named) {
     named.settle();
+
     if (named.preference() !== first.themeId) {
       issues.push(`${label}: a saved named theme was not re-applied on boot (got ${named.preference()})`);
     }
     if (named.storage.get('dsh.inkstone.choice') !== first.themeId) {
       issues.push(`${label}: boot overwrote the saved named theme with ${named.storage.get('dsh.inkstone.choice')}`);
     }
-    if (named.layers.has(packageName)) {
-      issues.push(`${label}: a named theme boot kept the pair layer`);
+
+
+
+    // The host may deliver a stale built-in preference after a saved name is
+    // already active. Once that event is reverted, the theme must redraw both
+    // its name and colorScheme even when setTheme's same-id early return kicks in.
+    // Re-attaching this installed theme must not confuse a restore with the
+    // already selected named palette; a host value can arrive after the timer.
+    const liveNamed = boot(first.themeId, 'system');
+    if (liveNamed) {
+      liveNamed.storage.set('dsh.inkstone.choice', first.themeId);
+      liveNamed.settle();
+      liveNamed.ctx.theme.setTheme('other-theme');
+      liveNamed.settle();
+      liveNamed.ctx.theme.setTheme(first.themeId);
+      liveNamed.settle();
+      liveNamed.runtime.adopt('dark');
+      liveNamed.settle();
+      if (liveNamed.preference() !== first.themeId || liveNamed.layers.has(packageName)) {
+        issues.push(`${label}: saved named theme did not survive a late host built-in update`);
+      }
+      liveNamed.dispose();
     }
 
-    // The Host re-adopts its durable built-in preference after boot and on
-    // every settings-document reload; the saved flavour must survive both.
-    named.runtime.adopt('dark');
-    named.settle();
-    if (named.preference() !== first.themeId) {
-      issues.push(`${label}: a settings adoption replaced the saved named theme (got ${named.preference()})`);
+    const latest = boot('auto', 'system');
+    if (latest) {
+      latest.dispose();
+      latest.runtime.adopt('dark');
+      latest.settle();
+      if (latest.preference() !== 'dark' || latest.layers.has(packageName)) {
+        issues.push(`${label}: a late host preference adopted after teardown was overwritten`);
+      }
+      latest.runtime.setTheme('light');
+      latest.settle();
+      if (latest.preference() !== 'light' || latest.layers.has(packageName)) {
+        issues.push(`${label}: a later Appearance pick did not stick after teardown`);
+      }
     }
-    if (named.storage.get('dsh.inkstone.choice') !== first.themeId) {
-      issues.push(`${label}: a settings adoption cleared the saved named theme`);
+    // A later forced dark built-in selection must also yield to the saved name
+    // in this runtime. Once the name is active again, a second assertion must
+    // really publish, not silently take the same-id no-op.
+    const lateHost = boot(first.themeId, 'system');
+    if (lateHost) {
+      lateHost.storage.set('dsh.inkstone.choice', first.themeId);
+      lateHost.settle();
+      lateHost.runtime.adopt('light');
+      lateHost.settle();
+      if (lateHost.preference() !== first.themeId || lateHost.layers.has(packageName)) {
+        issues.push(`${label}: the host reapplied a built-in mode over the saved named theme`);
+      }
+      lateHost.dispose();
     }
 
     // An explicit Appearance pick is newer than the saved flavour: it wins,
     // persists as AUTO, and re-applies the pair layer.
+
     named.ctx.theme.setTheme('dark');
     named.settle();
+    // This is the user's explicit Appearance choice from a saved named palette.
+    // The host can send the matching built-in preference later as well.
     if (named.preference() !== 'dark') {
-      issues.push(`${label}: an explicit Appearance pick did not stick (got ${named.preference()})`);
+      issues.push(`${label}: an explicit Appearance pick did not stick after the host adopted it (got ${named.preference()})`);
     }
     if (named.storage.get('dsh.inkstone.choice') !== 'auto') {
       issues.push(`${label}: an explicit Appearance pick left the saved choice at ${named.storage.get('dsh.inkstone.choice')}`);
@@ -1781,8 +1902,11 @@ function checkDshMenuPersistence(source: string, packageName: string, issues: st
     }
 
     named.dispose();
-    if (named.ctx.theme.setTheme !== named.originalSetTheme) {
-      issues.push(`${label}: teardown did not restore the theme runtime's setTheme`);
+    if (named.currentSetter() === named.shimmedSetter) {
+      issues.push(`${label}: teardown left Inkstone wrapper installed`);
+    }
+    if (named.layers.size !== 0) {
+      issues.push(`${label}: teardown left the pair layer active`);
     }
   }
 
@@ -1871,7 +1995,7 @@ function checkDshMenu(issues: string[], version: string, license: string): void 
     ['exports["./client"]', manifest.exports?.['./client'] === './lib/client.js'],
     ['dsh.bundle.patch', manifest.dsh?.bundle?.patch === './cordis.patch.yml'],
     ['dsh.client.platform', manifest.dsh?.client?.platform === 'web'],
-    ['engines.dsh', manifest.engines?.dsh === '>=0.2.1-rc.3 <0.4.0-0'],
+    ['engines.dsh', manifest.engines?.dsh === DSH_ENGINE_RANGE],
   ];
   for (const [field, ok] of fields) {
     if (!ok) issues.push(`${label}: package.json ${field} is missing or wrong`);

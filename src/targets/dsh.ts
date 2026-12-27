@@ -19,6 +19,9 @@
  * therefore one edit to that list plus this mapping, not a silent partial theme.
  */
 
+/** Exact DSH range for the 0.3/0.4 theme API and the 0.4 regression checks. */
+export const DSH_ENGINE_RANGE = '>=0.3.0-rc.1 <0.5.0-0';
+
 import { alpha, contrast, darken, lighten, mix, toOklch } from '../color.ts';
 import { flavorName, flavors } from '../palette/index.ts';
 import type { Flavor } from '../palette/types.ts';
@@ -580,7 +583,7 @@ function packageManifest(pair: DshPair, version: string): string {
         './package.json': './package.json',
       },
       files: ['lib', 'cordis.patch.yml', 'README.md', 'LICENSE'],
-      engines: { dsh: '>=0.2.1-rc.3 <0.4.0-0' },
+      engines: { dsh: DSH_ENGINE_RANGE },
       dsh: {
         bundle: { patch: './cordis.patch.yml' },
         client: { platform: 'web', inject: ['@deepseek-ai/dsh-client-ui-theme'] },
@@ -623,7 +626,15 @@ export function dshMenuHoverAttribute(packageName: string): string {
 }
 
 function dshMenuHoverCss(attribute: string): string {
-  return `html[${attribute}] [data-menu-material]{--dsw-alias-interactive-bg-hover:color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent)}`
+  // DSH 0.4 moved the menu backing to a translucent token. Restore Inkstone's
+  // opaque menu color only while Inkstone owns the palette, so the existing
+  // hover treatment stays legible and stock/foreign menus keep their material.
+  return (
+    `html[${attribute}] [data-menu-material]{` +
+    '--dsw-alias-interactive-bg-hover:color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent);' +
+    '--dsw-menu-surface-fill:var(--dsw-specific-menu)' +
+    '}'
+  );
 }
 
 /** Browser face: register the token override layer with the DSH client runtime. */
@@ -705,7 +716,7 @@ dsh plugin --profile web add /absolute/path/to/dist/dsh/${name}
 \`\`\`
 
 Restart \`dsh web\` afterwards. The plugin declares
-\`engines.dsh: ">=0.2.1-rc.3 <0.4.0-0"\`; DSH refuses to install or activate it
+\`engines.dsh: "${DSH_ENGINE_RANGE}"\`; DSH refuses to install or activate it
 outside that range.
 
 ## Use
@@ -771,7 +782,7 @@ function menuPackageManifest(version: string): string {
         './package.json': './package.json',
       },
       files: ['lib', 'cordis.patch.yml', 'README.md', 'LICENSE'],
-      engines: { dsh: '>=0.2.1-rc.3 <0.4.0-0' },
+      engines: { dsh: DSH_ENGINE_RANGE },
       dsh: {
         bundle: { patch: './cordis.patch.yml' },
         client: {
@@ -957,8 +968,8 @@ window.__ModuleLoader__.load({
       let layer
       let layerPending = false
       let lastBuiltin = 'system'
-      let liveBuiltinPick = null
       let restoreTimer
+      let restoring = false
       let disposed = false
       const menuHoverAttribute = ${JSON.stringify(hoverAttribute)}
       const listeners = new Set()
@@ -1013,106 +1024,130 @@ window.__ModuleLoader__.load({
       const setThemeRaw = ctx.theme.setTheme
       const setThemeInternal = (id) => { setThemeRaw.call(ctx.theme, id) }
       const setThemeExternal = (id) => {
-        if (disposed) {
-          setThemeRaw.call(ctx.theme, id)
-          return
-        }
-        const keepNative = isBuiltin(id) && readChoice() === NATIVE
-        liveBuiltinPick = isBuiltin(id) ? id : null
-        if (isBuiltin(id)) {
-          if (!keepNative) writeChoice(AUTO)
-        } else if (byId.has(id)) {
-          writeChoice(id)
-          dropLayer()
-        } else {
-          writeChoice(AUTO)
+        if (!disposed) {
+          const previous = ctx.theme.getTheme().preference
+          if (restoreTimer !== undefined) {
+            clearTimeout(restoreTimer)
+            restoreTimer = undefined
+          }
+          const saved = readChoice()
+          if (isBuiltin(id)) {
+            const native = saved === NATIVE
+            writeChoice(native ? NATIVE : AUTO)
+            if (native) { if (layer !== undefined) dropLayer() }
+            else if (layer === undefined) ensureLayer()
+          } else if (byId.has(id)) {
+            writeChoice(id)
+            if (previous === id) { dropLayer(); ensureLayer() }
+            else if (layer !== undefined) dropLayer()
+          } else {
+            writeChoice(AUTO)
+            if (layer !== undefined) dropLayer()
+          }
         }
         setThemeRaw.call(ctx.theme, id)
-        // Apply the pair layer after the pick: doing it inside the dispatch
-        // would make the layout presenter miss the second snapshot.
-        if (isBuiltin(id)) {
-          if (keepNative) dropLayer()
-          else ensureLayer()
-        }
       }
       ctx.theme.setTheme = setThemeExternal
 
+      // DSH may commit its saved built-in setting after our first paint. Keep
+      // only a requested Inkstone palette when a host update arrives; never
+      // re-wrap an external plugin's active theme just to interpret its name.
       const restore = () => {
         if (disposed) return
         const preference = ctx.theme.getTheme().preference
         const saved = readChoice()
-        // An explicit Appearance pick wins for this session even when the
-        // storage write below failed; only values adopted from the host are
-        // stale enough to re-apply a saved flavour.
-        if (liveBuiltinPick !== null && preference === liveBuiltinPick) {
-          if (saved === NATIVE) dropLayer()
-          else ensureLayer()
-          return
-        }
-        if (saved !== AUTO && !isBuiltin(preference) && !byId.has(preference)) {
-          // Another plugin's third-party theme is already active; leave it be.
-          writeChoice(AUTO)
-          dropLayer()
+        if (!isBuiltin(preference) && !byId.has(preference)) {
+          if (saved !== AUTO || layer !== undefined) {
+            writeChoice(AUTO)
+            dropLayer()
+          }
           return
         }
         if (saved === NATIVE) {
-          // Native mode owns no token layer; restore the built-in palette if a
-          // named flavour is still active from an earlier session.
-          dropLayer()
-          if (!isBuiltin(preference)) setThemeInternal(lastBuiltin)
+          if (byId.has(preference)) {
+            if (layer !== undefined) dropLayer()
+            setThemeInternal(lastBuiltin)
+          } else if (isBuiltin(preference) && layer !== undefined) dropLayer()
           return
         }
         if (saved !== AUTO && byId.has(saved)) {
-          // The named flavour is newer than the document's built-in value, so
-          // a preference adopted at boot/reload must not win. Re-apply from a
-          // fresh task so the presenter sees the change.
-          dropLayer()
-          if (preference !== saved) setThemeInternal(saved)
+          if (preference === saved) {
+            // The saved pick was already rendered. If a host theme event still
+            // carries it, a re-entry must not reset and rebuild the same palette.
+            if (layer !== undefined) {
+              layerPending = true
+              try {
+                layer = ctx.theme.overrideTokens(PACKAGE, saved === PACKAGE ? {} : AUTO_TOKENS)
+              } finally {
+                layerPending = false
+              }
+            }
+            return
+          }
+          setThemeInternal(saved)
           return
         }
-        if (isBuiltin(preference)) {
-          ensureLayer()
-        } else if (!byId.has(preference)) {
-          // Another third-party theme now owns the runtime; step aside so the
-          // next boot does not fight it.
-          writeChoice(AUTO)
-          dropLayer()
-        }
+        if (isBuiltin(preference)) ensureLayer()
       }
       const scheduleRestore = () => {
         if (restoreTimer !== undefined) clearTimeout(restoreTimer)
         restoreTimer = setTimeout(() => {
           restoreTimer = undefined
-          restore()
+          restoring = true
+          try {
+            restore()
+          } finally {
+            restoring = false
+          }
         }, 0)
       }
 
       const select = (choice) => {
-        liveBuiltinPick = null
+        if (restoreTimer !== undefined) {
+          clearTimeout(restoreTimer)
+          restoreTimer = undefined
+        }
+        const preference = ctx.theme.getTheme().preference
         if (choice === AUTO) {
           writeChoice(AUTO)
-          dropLayer()
-          ensureLayer()
-          setThemeInternal(lastBuiltin)
+          if (layer !== undefined) { dropLayer(); ensureLayer() }
+          if (byId.has(preference)) setThemeInternal(lastBuiltin)
         } else if (choice === NATIVE) {
           writeChoice(NATIVE)
-          dropLayer()
-          setThemeInternal(lastBuiltin)
+          if (layer !== undefined) dropLayer()
+          if (!isBuiltin(preference)) setThemeInternal(lastBuiltin)
         } else if (byId.has(choice)) {
           writeChoice(choice)
           dropLayer()
+          if (preference === choice) setThemeInternal(lastBuiltin)
           setThemeInternal(choice)
+        } else {
+          writeChoice(AUTO)
         }
         notify()
       }
-      if (!byId.has(ctx.theme.getTheme().preference)) ensureLayer()
+      if (readChoice() === AUTO && !byId.has(ctx.theme.getTheme().preference)) ensureLayer()
       syncMenuHover()
 
       const onThemeChange = () => {
         const preference = ctx.theme.getTheme().preference
-        if (isBuiltin(preference)) lastBuiltin = preference
+        if (byId.has(preference)) {
+          if (restoreTimer !== undefined) {
+            clearTimeout(restoreTimer)
+            restoreTimer = undefined
+          }
+        } else if (isBuiltin(preference)) {
+          lastBuiltin = preference
+          if (restoreTimer !== undefined) {
+            clearTimeout(restoreTimer)
+            restoreTimer = undefined
+          }
+          // A host update can arrive while a forced restore or a caller's
+          // dispatch is still on the stack. Coalesce via one fresh task so
+          // nested theme/change notifications cannot recurse indefinitely.
+          if (!restoring) scheduleRestore()
+        }
         notify()
-        scheduleRestore()
       }
 
       const initialPreference = ctx.theme.getTheme().preference
@@ -1122,6 +1157,7 @@ window.__ModuleLoader__.load({
       // preference asynchronously after boot, and a setTheme issued inside
       // that dispatch would otherwise be missed by the layout presenter.
       scheduleRestore()
+
 
       const offRow = ctx.slots.inject('settings.general.item', () => ctx.slots.register({
         name: 'settings.general.item',
@@ -1175,7 +1211,7 @@ dsh plugin --profile web add /absolute/path/to/dist/dsh/${name}
 \`\`\`
 
 Restart \`dsh web\` afterwards. The plugin declares
-\`engines.dsh: ">=0.2.1-rc.3 <0.4.0-0"\`; DSH refuses to install or activate it
+\`engines.dsh: "${DSH_ENGINE_RANGE}"\`; DSH refuses to install or activate it
 outside that range.
 
 ## Use
