@@ -502,7 +502,7 @@ mutually exclusive with them.
 | --- | --- |
 ${dshVariantRows}
 
-The packages declare \`engines.dsh: ">=0.2.1-rc.3 <0.3.0"\`; a pre-release DSH
+The packages declare \`engines.dsh: ">=0.3.0-rc.1 <0.5.0-0"\`; a DSH
 outside that range refuses the install. Terminal ANSI colours are chosen by the
 terminal itself and are out of scope here.
 `;

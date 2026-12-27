@@ -157,7 +157,7 @@ export function renderPublishingDoc(): string {
       [
         '## DSH 版本范围',
         '',
-        'DSH 插件声明 `engines.dsh: ">=0.2.1-rc.3 <0.4.0-0"`，当前冻结清单对应 DSH 0.3.0-rc.1。DSH 仍在预发布期，超出区间会拒绝安装；升级 DSH token ladder 时，需要同步更新 `src/targets/dsh-tokens.ts` 与 `src/targets/dsh.ts`，再重新打包。',
+        'DSH 插件声明 `engines.dsh: ">=0.3.0-rc.1 <0.5.0-0"`，当前冻结清单对应 DSH 0.3.0-rc.1；0.4 沿用同一组颜色变量，界面、代码和终端字号以及形状、间距由 DSH 自身设置管理，不属于 Inkstone 的覆盖范围。超出区间会拒绝安装；升级 DSH token ladder 时，需要同步更新 `src/targets/dsh-tokens.ts`、`src/targets/dsh.ts` 与 `src/check.ts`，重新构建并回归检查后再打包。',
       ].join('\n'),
     ],
   );
