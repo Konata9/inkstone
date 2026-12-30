@@ -37,6 +37,7 @@
     "install:kaku": "pnpm build && tsx scripts/install.ts kaku",
     "install:kero": "pnpm build && tsx scripts/install.ts kero",
     "install:opencode": "pnpm build && tsx scripts/install.ts opencode",
+    "install:warp": "pnpm build && tsx scripts/install.ts warp",
     "install:zed": "pnpm build && tsx scripts/install.ts zed",
     "test:unit": "tsx --test scripts/args.test.ts scripts/install.test.ts"
   },

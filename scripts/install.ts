@@ -21,9 +21,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { createFail, parseArgs } from './args.ts';
 
-export type Target = 'dsh' | 'ghostty' | 'kero' | 'kaku' | 'opencode' | 'zed';
+export type Target = 'dsh' | 'ghostty' | 'kero' | 'kaku' | 'opencode' | 'warp' | 'zed';
 
-export const TARGETS: readonly Target[] = ['dsh', 'ghostty', 'kero', 'kaku', 'opencode', 'zed'];
+export const TARGETS: readonly Target[] = ['dsh', 'ghostty', 'kero', 'kaku', 'opencode', 'warp', 'zed'];
 
 /** The repository root, with a trailing separator. */
 export const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -81,6 +81,22 @@ export function keroThemesDir(environment: Environment): string {
 /** OpenCode's global theme directory, the same on every platform. */
 export function opencodeThemesDir(environment: Environment): string {
   return join(configHome(environment), 'opencode', 'themes');
+}
+
+/**
+ * Warp's custom theme directory: `~/.warp/themes` on macOS,
+ * `%APPDATA%\warp\Warp\data\themes` on Windows, and
+ * `$XDG_DATA_HOME/warp-terminal/themes` (else `~/.local/share/...`) on Linux.
+ */
+export function warpThemesDir(environment: Environment): string {
+  if (environment.platform === 'darwin') return join(environment.home, '.warp', 'themes');
+  if (environment.platform === 'win32') {
+    const appData = environment.env.APPDATA;
+    if (!appData) throw new Error("APPDATA is not set; cannot locate Warp's theme directory");
+    return join(appData, 'warp', 'Warp', 'data', 'themes');
+  }
+  const dataHome = environment.env.XDG_DATA_HOME || join(environment.home, '.local', 'share');
+  return join(dataHome, 'warp-terminal', 'themes');
 }
 
 export type DshVariant = 'menu' | 'ink' | 'ink-dimmed' | 'sea';
@@ -441,6 +457,26 @@ function installOpencode(options: InstallOptions, fail: Fail): number {
   return 0;
 }
 
+function installWarp(options: InstallOptions, fail: Fail): number {
+  const dir = warpThemesDir(options.environment);
+  installThemes(
+    join(options.root, 'dist', 'warp'),
+    dir,
+    (name) => name.startsWith('inkstone-') && name.endsWith('.yaml'),
+    options,
+    fail,
+    (target) => `Installed to ${target}`,
+  );
+  console.log('');
+  console.log('Open Warp → Settings → Appearance → Themes and pick one of:');
+  console.log('');
+  console.log('  Dark:  Inkstone Xuanmo, Inkstone Xuanmo Dimmed, Inkstone Canghai');
+  console.log('  Light: Inkstone Xuanzhi, Inkstone Xuanzhi Dimmed, Inkstone Qingci');
+  console.log('');
+  console.log('Turn on "Sync with OS" to pair a light and a dark variant.');
+  return 0;
+}
+
 function installZed(options: InstallOptions, fail: Fail): number {
   const environment = options.environment;
   const dir = zedThemesDir(environment);
@@ -494,6 +530,8 @@ export function install(
       return installKaku(options, fail, spawn);
     case 'opencode':
       return installOpencode(options, fail);
+    case 'warp':
+      return installWarp(options, fail);
     case 'zed':
       return installZed(options, fail);
   }
@@ -508,6 +546,7 @@ Targets:
   kero       copy the themes where Kero reads them (Settings → Appearance → Colors)
   kaku       copy the TOML schemes into Kaku's colour directory (macOS 0.27.1+)
   opencode   copy the themes into OpenCode's global theme directory
+  warp       copy the themes into Warp's custom theme directory
   zed        copy the theme into Zed's user theme directory
 
 Options:
